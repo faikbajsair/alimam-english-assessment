@@ -1832,7 +1832,13 @@
       debounceTimer: null,
 
       getWebappUrl() {
-        return localStorage.getItem(STORAGE_KEY_GAS_URL) || "https://script.google.com/a/macros/alimamischool.com/s/AKfycbxoAinIfWBtjs3hH7cgGyjbSg1T4_ilsCNYfJxRRd6cAU-Sn6A08SkYX3yE7FoicDxDUQ/exec";
+        const NEW_DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbwoi3UlpB38dRMyP8kQ6kEI7L_VY6SDC9xqaKPXslN2MOPAMbLcrv_3pvQEFLgq-Nuu8w/exec";
+        const saved = localStorage.getItem(STORAGE_KEY_GAS_URL);
+        if (!saved || saved.includes("AKfycbxoAinIfWBtjs3hH7cgGyjbSg1T4_ilsCNYfJxRRd6cAU-Sn6A08SkYX3yE7FoicDxDUQ")) {
+          localStorage.setItem(STORAGE_KEY_GAS_URL, NEW_DEFAULT_GAS_URL);
+          return NEW_DEFAULT_GAS_URL;
+        }
+        return saved;
       },
 
       setWebappUrl(url) {
@@ -2655,11 +2661,7 @@
       btn.innerHTML = '<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i> Authenticating...';
       lucide.createIcons();
 
-      setTimeout(() => {
-        btn.disabled = false;
-        btn.innerHTML = '<span>Sign In & Enter Portal</span> <i data-lucide="arrow-right" class="w-4 h-4"></i>';
-        lucide.createIcons();
-
+      setTimeout(async () => {
         // 1. Check Admin / Teacher (Tri Nuryani, S.S has full Admin privileges)
         const isTeacherAdmin = inputVal === "trinuryani" || inputVal === "tri nuryani" || inputVal === "bu tri" || 
                                inputVal === "bu tri nuryani" || inputVal === "tri nuryani, s.s" || inputVal === "tri nuryani s.s" || inputVal === "guru" || inputVal === "teacher" || 
@@ -2667,6 +2669,9 @@
                                (inputVal.includes("tri") && inputVal.includes("nuryani"));
 
         if (isTeacherAdmin) {
+          btn.disabled = false;
+          btn.innerHTML = '<span>Sign In & Enter Portal</span> <i data-lucide="arrow-right" class="w-4 h-4"></i>';
+          lucide.createIcons();
           if (pwd !== "guru123" && pwd !== "teacher123" && pwd !== "admin123") {
             SoundFX.playWrong();
             showToast("Invalid password for teacher account.");
@@ -2686,6 +2691,9 @@
           navigateTo("admin");
           return;
         } else if (inputVal === "superadmin" || inputVal === "admincms" || inputVal === "admin@alimamischool.com" || inputVal === "admin") {
+          btn.disabled = false;
+          btn.innerHTML = '<span>Sign In & Enter Portal</span> <i data-lucide="arrow-right" class="w-4 h-4"></i>';
+          lucide.createIcons();
           if (pwd !== "admin123" && pwd !== "superadmin") {
             SoundFX.playWrong();
             showToast("Invalid password for administrator account.");
@@ -2703,10 +2711,10 @@
         // 2. Check Student Database (Match email, username, NIS/ID, full name, or normalized alphanumeric)
         AppState.students = loadRegisteredStudents();
         const normInput = inputVal.replace(/@.*$/, '').replace(/[^a-z0-9]/g, '');
-        const foundStudent = AppState.students.find(s => {
+        const matchStudent = (s) => {
           const sEmail = (s.email || '').toLowerCase().trim();
           const sUser = (s.username || '').toLowerCase().trim();
-          const sName = (s.name || '').toLowerCase().trim();
+          const sName = (s.name || s.fullName || '').toLowerCase().trim();
           const sId = (s.id || '').toLowerCase().trim();
           const sUserNorm = sUser.replace(/[^a-z0-9]/g, '');
           const sNameNorm = sName.replace(/[^a-z0-9]/g, '');
@@ -2719,7 +2727,53 @@
             (inputVal.length >= 3 && sName.includes(inputVal)) ||
             (normInput.length >= 4 && (sUserNorm === normInput || sNameNorm === normInput || sNameNorm.includes(normInput)))
           );
-        });
+        };
+
+        let foundStudent = AppState.students.find(matchStudent);
+
+        // If not found locally, pull latest students live from Google Sheets Web App
+        if (!foundStudent && typeof GoogleSheetsSync !== 'undefined' && GoogleSheetsSync.fetchStudentsFromEndpoint) {
+          try {
+            const remoteStudents = await GoogleSheetsSync.fetchStudentsFromEndpoint();
+            if (Array.isArray(remoteStudents) && remoteStudents.length > 0) {
+              const existingUsernames = new Set(AppState.students.map(s => String(s.username).toLowerCase()));
+              let addedCount = 0;
+              remoteStudents.forEach(rs => {
+                const uname = String(rs.username || rs.email || "").toLowerCase().trim();
+                if (uname && !existingUsernames.has(uname) && rs.role !== "admin" && rs.role !== "superadmin") {
+                  AppState.students.unshift({
+                    id: rs.id || `USR-${uname.toUpperCase()}`,
+                    username: uname,
+                    email: rs.email || `${uname}@alimamischool.com`,
+                    name: rs.fullName || rs.name || uname,
+                    grade: rs.grade || getGradeFromClassGroup(rs.classGroup || "7 Ustman"),
+                    classGroup: rs.classGroup || "7 Ustman",
+                    avatar: rs.avatar || "🦁",
+                    avatarId: rs.avatarId || "lion",
+                    password: rs.password || "student123",
+                    role: "student",
+                    score: Number(rs.score) || 0,
+                    streak: Number(rs.streak) || 1,
+                    accuracy: Number(rs.accuracy) || 0,
+                    registeredAt: rs.createdAt || new Date().toISOString()
+                  });
+                  existingUsernames.add(uname);
+                  addedCount++;
+                }
+              });
+              if (addedCount > 0) {
+                persistStudents(AppState.students);
+              }
+              foundStudent = AppState.students.find(matchStudent);
+            }
+          } catch (syncErr) {
+            console.warn("[Login] Remote student fetch failed:", syncErr);
+          }
+        }
+
+        btn.disabled = false;
+        btn.innerHTML = '<span>Sign In & Enter Portal</span> <i data-lucide="arrow-right" class="w-4 h-4"></i>';
+        lucide.createIcons();
 
         const helperBox = document.getElementById("loginNotFoundHelper");
         if (foundStudent) {
@@ -8926,9 +8980,25 @@
                 const existingUsernames = new Set(AppState.students.map(s => String(s.username).toLowerCase()));
                 let addedCount = 0;
                 remoteSts.forEach(rs => {
-                  if (!existingUsernames.has(String(rs.username).toLowerCase())) {
-                    AppState.students.push(rs);
-                    existingUsernames.add(String(rs.username).toLowerCase());
+                  const uname = String(rs.username || rs.email || "").toLowerCase().trim();
+                  if (uname && !existingUsernames.has(uname) && rs.role !== "admin" && rs.role !== "superadmin") {
+                    AppState.students.push({
+                      id: rs.id || `USR-${uname.toUpperCase()}`,
+                      username: uname,
+                      email: rs.email || `${uname}@alimamischool.com`,
+                      name: rs.fullName || rs.name || uname,
+                      grade: rs.grade || getGradeFromClassGroup(rs.classGroup || "7 Ustman"),
+                      classGroup: rs.classGroup || "7 Ustman",
+                      avatar: rs.avatar || "🦁",
+                      avatarId: rs.avatarId || "lion",
+                      password: rs.password || "student123",
+                      role: "student",
+                      score: Number(rs.score) || 0,
+                      streak: Number(rs.streak) || 1,
+                      accuracy: Number(rs.accuracy) || 0,
+                      registeredAt: rs.createdAt || new Date().toISOString()
+                    });
+                    existingUsernames.add(uname);
                     addedCount++;
                   }
                 });
