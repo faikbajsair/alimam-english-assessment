@@ -2343,6 +2343,21 @@
                     <span>Sign In & Enter Portal</span> <i data-lucide="arrow-right" class="w-4 h-4"></i>
                   </button>
 
+                  <!-- Inline Helper when student account is not yet on this Chromebook -->
+                  <div id="loginNotFoundHelper" class="hidden p-3.5 bg-rose-50 rounded-2xl border border-rose-200 text-rose-900 text-xs space-y-2 animate-fade-in">
+                    <div class="font-bold flex items-center gap-1.5 text-rose-800">
+                      <i data-lucide="alert-circle" class="w-4 h-4 text-rose-600 flex-shrink-0"></i>
+                      <span>Username "<span id="loginNotFoundUser" class="font-mono underline"></span>" belum tersimpan di Chromebook ini</span>
+                    </div>
+                    <p class="text-[11px] text-rose-700 leading-relaxed">
+                      Jika siswa sebelumnya mendaftar di Chromebook lain dan sinkronisasi Google Sheets belum aktif, akun tersebut belum tersalin ke perangkat ini. Klik tombol di bawah untuk langsung mendaftarkan/mengaktifkan akun di perangkat ini:
+                    </p>
+                    <button type="button" onclick="quickSwitchToRegisterWithPrefill()" class="w-full py-2 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-sm">
+                      <i data-lucide="user-plus" class="w-3.5 h-3.5"></i>
+                      <span>Aktifkan / Daftar Akun Ini di Perangkat Ini →</span>
+                    </button>
+                  </div>
+
                   <!-- SECURE CREDENTIAL NOTICE (AKSES RESMI TERKUNCI PASSWORD) -->
                   <div class="pt-3 border-t border-slate-200 space-y-2">
                     <div class="p-3.5 bg-amber-50 rounded-2xl border border-amber-200 text-amber-900 text-xs space-y-1.5">
@@ -2685,22 +2700,30 @@
           return;
         }
 
-        // 2. Check Student Database (Issue #6 Fix: match email, username, or full name)
-        if (!AppState.students) AppState.students = loadRegisteredStudents();
+        // 2. Check Student Database (Match email, username, NIS/ID, full name, or normalized alphanumeric)
+        AppState.students = loadRegisteredStudents();
+        const normInput = inputVal.replace(/@.*$/, '').replace(/[^a-z0-9]/g, '');
         const foundStudent = AppState.students.find(s => {
           const sEmail = (s.email || '').toLowerCase().trim();
           const sUser = (s.username || '').toLowerCase().trim();
           const sName = (s.name || '').toLowerCase().trim();
+          const sId = (s.id || '').toLowerCase().trim();
+          const sUserNorm = sUser.replace(/[^a-z0-9]/g, '');
+          const sNameNorm = sName.replace(/[^a-z0-9]/g, '');
           return (
             sEmail === inputVal ||
             sUser === inputVal ||
             `${sUser}@alimamischool.com` === inputVal ||
+            (sId && sId === inputVal) ||
             sName === inputVal ||
-            (inputVal.length >= 3 && sName.includes(inputVal))
+            (inputVal.length >= 3 && sName.includes(inputVal)) ||
+            (normInput.length >= 4 && (sUserNorm === normInput || sNameNorm === normInput || sNameNorm.includes(normInput)))
           );
         });
 
+        const helperBox = document.getElementById("loginNotFoundHelper");
         if (foundStudent) {
+          if (helperBox) helperBox.classList.add("hidden");
           const expectedPwd = foundStudent.password || "student123";
           if (pwd && pwd !== expectedPwd && pwd !== "student123") {
             SoundFX.playWrong();
@@ -2723,10 +2746,40 @@
           return;
         }
 
-        // 3. Neither teacher nor registered student
+        // 3. Neither teacher nor registered student on this device
         SoundFX.playWrong();
-        showToast("Account not found. Please check your credentials or register a new student account.");
+        if (helperBox) {
+          const spanUser = document.getElementById("loginNotFoundUser");
+          if (spanUser) spanUser.innerText = document.getElementById("txtUsername").value.trim();
+          helperBox.classList.remove("hidden");
+          lucide.createIcons();
+        }
+        showToast("Username siswa belum terdaftar di Chromebook ini. Gunakan tombol aktivasi/registrasi di bawah.");
       }, 450);
+    }
+
+    function quickSwitchToRegisterWithPrefill() {
+      const rawUser = (document.getElementById("txtUsername") ? document.getElementById("txtUsername").value : "").trim();
+      const rawPwd = (document.getElementById("txtPassword") ? document.getElementById("txtPassword").value : "").trim();
+      const cleanPrefix = rawUser.toLowerCase().replace(/@.*$/, '').replace(/[^a-z0-9._-]/g, '');
+      switchPortalTab("register");
+      setTimeout(() => {
+        const regName = document.getElementById("regFullName");
+        const regPrefix = document.getElementById("regEmailPrefix");
+        const regPwd = document.getElementById("regPassword");
+        if (regName && rawUser) {
+          const formattedName = rawUser.replace(/@.*$/, '').replace(/[._-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+          regName.value = formattedName;
+        }
+        if (regPrefix && cleanPrefix) {
+          regPrefix.value = cleanPrefix;
+          regPrefix.dataset.manual = "true";
+        }
+        if (regPwd && rawPwd && rawPwd.length >= 4) {
+          regPwd.value = rawPwd;
+        }
+        if (regName) regName.focus();
+      }, 50);
     }
 
     // ================= VIEW 2: STUDENT EXAM PLAYER =================
@@ -8515,6 +8568,7 @@
     window.switchExamPackage = switchExamPackage;
     window.handleLoginSubmit = handleLoginSubmit;
     window.handleLogin = handleLoginSubmit;
+    window.quickSwitchToRegisterWithPrefill = quickSwitchToRegisterWithPrefill;
     window.quickFillLogin = setCredentials;
     window.switchPortalTab = switchPortalTab;
     window.selectRegisterAvatar = selectRegisterAvatar;
